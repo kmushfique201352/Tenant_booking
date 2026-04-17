@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RentEase Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="modal-root"></div>
+
+<script>
+// ─── CONFIG ───────────────────────────────────────────────────
+const ADMIN_PASS = 'admin'; // ← Change this password!
+
+// ─── DB ───────────────────────────────────────────────────────
+const DB = {
+  get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; }},
+  set: (k,v) => localStorage.setItem(k, JSON.stringify(v)),
+  posts: () => DB.get('re_posts') || [],
+  saveP: p => DB.set('re_posts', p),
+};
+
+// ─── HELPERS ──────────────────────────────────────────────────
+const esc = s => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const money = v => 'RM ' + Number(v||0).toLocaleString('en-MY');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const dateNow = () => new Date().toLocaleDateString('en-MY',{day:'2-digit',month:'short',year:'numeric'});
+
+const ROOM_TYPES = ['Master Bedroom','Single Room','Small Room','Whole House','Studio','Suite','Attached Bathroom'];
+const NEAR = ['MRT','LRT','KTM','Bus Stop','Shopping Mall','School','Hospital','Mosque','Supermarket','Highway','Airport','Waterfront','Old Town'];
+const FACILITIES = ['WiFi','Air Cond','Parking','Gym','Pool','Laundry','CCTV','Security Guard','Lift','Balcony','Cooking Allowed','Fridge','Washing Machine','Water Heater','Furnished'];
+
+// ─── STATE ────────────────────────────────────────────────────
+const S = { loggedIn: false, view: 'dashboard', editId: null };
+
+// ─── RENDER ───────────────────────────────────────────────────
+function render() {
+  if (!S.loggedIn) { document.getElementById('app').innerHTML = renderLogin(); return; }
+  document.getElementById('app').innerHTML = renderAdmin();
+}
+
+function renderLogin() {
+  return `
+  <nav class="nav">
+    <div class="nav-logo">🏠 Rent<span>Ease</span> <span style="color:rgba(255,255,255,0.4);margin:0 8px">|</span><span style="font-size:13px;color:rgba(255,255,255,0.5);font-weight:400">Admin</span></div>
+    <div class="nav-links"><a href="index.html" class="btn-ghost btn btn-sm">← Public Site</a></div>
+  </nav>
+  <div class="page center">
+    <div style="max-width:420px;width:100%;padding:0 16px">
+      <div class="card fade-in" style="padding:36px">
+        <div style="text-align:center;margin-bottom:28px">
+          <div style="font-size:2.5rem;margin-bottom:8px">⚙️</div>
+          <h2 style="margin-bottom:6px">Admin Dashboard</h2>
+          <p style="font-size:14px">Enter your admin password to continue</p>
+        </div>
+        <div id="login-err"></div>
+        <div class="form-group"><label>Admin Password</label><input type="password" id="adm-pass" placeholder="••••••••" onkeydown="if(event.key==='Enter')doLogin()"></div>
+        <button class="btn btn-gold btn-block btn-lg" onclick="doLogin()">Access Dashboard</button>
+        <p style="text-align:center;margin-top:16px;font-size:13px;color:var(--text3)">This page is for admin use only</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function doLogin() {
+  const p = document.getElementById('adm-pass').value;
+  if (p === ADMIN_PASS) { S.loggedIn = true; render(); }
+  else { document.getElementById('login-err').innerHTML = '<div class="alert alert-error">Incorrect password</div>'; }
+}
+
+function renderAdmin() {
+  const posts = DB.posts();
+  const live = posts.filter(p=>p.status==='approved');
+  const pending = posts.filter(p=>p.status==='pending');
+
+  const sideItems = [
+    {v:'dashboard', icon:'📊', label:'Dashboard'},
+    {v:'new-listing', icon:'➕', label:'Add Listing'},
+    {v:'live', icon:'🏠', label:'Live Listings', count:live.length},
+    {v:'pending', icon:'⏳', label:'Pending', count:pending.length},
+    {v:'all', icon:'📋', label:'All Listings'},
+  ];
+
+  let content = '';
+  if (S.view === 'dashboard') content = renderDashboard(posts, live, pending);
+  else if (S.view === 'new-listing') content = renderNewListing();
+  else if (S.view === 'edit-listing') content = renderEditListing();
+  else if (S.view === 'live') content = renderListings(live, 'Live Listings');
+  else if (S.view === 'pending') content = renderListings(pending, 'Pending Approval');
+  else if (S.view === 'all') content = renderListings(posts, 'All Listings');
+
+  return `
+  <nav class="nav">
+    <div class="nav-logo">🏠 Rent<span>Ease</span> <span style="color:rgba(255,255,255,0.4);margin:0 8px">|</span><span style="font-size:13px;color:rgba(255,255,255,0.5);font-weight:400">Admin</span></div>
+    <div class="nav-links">
+      <a href="index.html" target="_blank" class="btn-nav btn-sm">View Site</a>
+      <button class="btn-ghost btn btn-sm" onclick="S.loggedIn=false;render()">Logout</button>
+    </div>
+  </nav>
+  <div class="sidebar-layout">
+    <div class="sidebar">
+      ${sideItems.map(it=>`
+        <div class="sidebar-item ${S.view===it.v||S.view==='edit-listing'&&it.v==='live'?'active':''}" onclick="S.view='${it.v}';render()">
+          <span>${it.icon}</span> <span>${it.label}</span>
+          ${it.count!=null?`<span class="notif-count" style="margin-left:auto">${it.count}</span>`:''}
+        </div>`).join('')}
+      <div style="position:absolute;bottom:24px;left:0;right:0;padding:0 16px">
+        <p style="color:rgba(255,255,255,0.3);font-size:11px;text-align:center">RentEase Admin v1.0</p>
+      </div>
+    </div>
+    <div class="sidebar-content fade-in">${content}</div>
+  </div>`;
+}
+
+function renderDashboard(posts, live, pending) {
+  return `
+    <div class="section-heading"><div><h2>Dashboard</h2><p style="margin-top:4px">Overview of all listings</p></div>
+      <button class="btn btn-gold" onclick="S.view='new-listing';render()">➕ Add New Listing</button>
+    </div>
+    <div class="grid-4" style="margin-bottom:32px">
+      ${[['🏠','Total Listings',posts.length],['✅','Live',live.length],['⏳','Pending',pending.length],['❌','Rejected',posts.filter(p=>p.status==='rejected').length]].map(([ic,l,n])=>`
+        <div class="stat-card"><div class="stat-num">${n}</div><div class="stat-label">${ic} ${l}</div></div>`).join('')}
+    </div>
+    ${pending.length ? `
+      <h3 style="margin-bottom:16px">⏳ Pending Approval</h3>
+      <div class="posts-grid" style="margin-bottom:32px">
+        ${pending.map(p=>renderAdminCard(p)).join('')}
+      </div>` : '<div class="alert alert-success">✅ No pending listings</div>'}
+    ${live.length ? `
+      <h3 style="margin-bottom:16px;margin-top:8px">🏠 Recently Added</h3>
+      <div class="posts-grid">
+        ${live.slice(-4).reverse().map(p=>renderAdminCard(p)).join('')}
+      </div>` : ''}`;
+}
+
+function renderListings(arr, title) {
+  return `
+    <div class="section-heading">
+      <div><h2>${title}</h2><p style="margin-top:4px">${arr.length} listing${arr.length!==1?'s':''}</p></div>
+      <button class="btn btn-gold" onclick="S.view='new-listing';render()">➕ Add Listing</button>
+    </div>
+    ${!arr.length ? `<div class="empty-state"><div class="empty-icon">🏠</div><p>No listings here</p></div>` : `
+    <div class="posts-grid">${arr.map(p=>renderAdminCard(p)).join('')}</div>`}`;
+}
+
+function renderAdminCard(p) {
+  const img = (p.images||[]).find(Boolean);
+  const avail = p.availability || 'available';
+  return `<div class="card card-hover" onclick="openAdminModal('${p.id}')">
+    ${img?`<img src="${esc(img)}" class="card-img" onerror="this.style.display='none'">`:`<div class="img-placeholder"><span>🏠</span></div>`}
+    <div style="margin-top:12px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
+        <h4 style="font-size:14px;line-height:1.3">${esc(p.roomName)}</h4>
+        <span class="badge badge-${p.status||'pending'}" style="flex-shrink:0">${p.status||'pending'}</span>
+      </div>
+      <p style="font-size:13px">${esc(p.roomType)} · ${money(p.monthlyRent||0)}/mo</p>
+      <p style="font-size:12px;color:var(--text3);margin-top:4px">ID: ${p.id}</p>
+      ${p.brokerName?`<p style="font-size:12px;color:var(--text3)">Broker: ${esc(p.brokerName)}</p>`:''}
+      <div class="action-bar">
+        <button class="btn btn-danger btn-sm" onclick="event.stopPropagation();deletePost('${p.id}')">Delete</button>
+        <button class="btn btn-outline btn-sm" onclick="event.stopPropagation();editPost('${p.id}')">Edit</button>
+        ${p.status!=='approved'?`<button class="btn btn-success btn-sm" onclick="event.stopPropagation();approvePost('${p.id}')">Approve</button>`:
+          avail==='available'?`<button class="btn btn-sm btn-outline" onclick="event.stopPropagation();setAvail('${p.id}','unavailable')">Mark Unavail</button>`:
+          `<button class="btn btn-success btn-sm" onclick="event.stopPropagation();setAvail('${p.id}','available')">Mark Avail</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─── NEW / EDIT LISTING FORM ───────────────────────────────────
+function renderNewListing() {
+  return renderListingForm(null);
+}
+function renderEditListing() {
+  const p = DB.posts().find(x=>x.id===S.editId);
+  return renderListingForm(p);
+}
+
+function renderListingForm(p) {
+  const isEdit = !!p;
+  const v = k => p ? esc(p[k]||'') : '';
+  const vn = k => p ? (p[k]||0) : '';
+  const checked = (arr, val) => (p && (p[arr]||[]).includes(val)) ? 'checked' : '';
+  return `
+  <div class="section-heading"><div><h2>${isEdit?'Edit':'New'} Listing</h2><p style="margin-top:4px">${isEdit?'Update property details':'Add a new property to the system'}</p></div></div>
+  <div id="form-err"></div>
+  <div class="card" style="margin-bottom:24px">
+    <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:20px">📋 Property Info</h4>
+    <div class="grid-2">
+      <div class="form-group"><label>Property Name *</label><input type="text" id="f-name" placeholder="e.g. Master Room at Jalan Pending" value="${v('roomName')}"></div>
+      <div class="form-group"><label>Room Type *</label>
+        <select id="f-type"><option value="">Select type...</option>${ROOM_TYPES.map(t=>`<option ${p&&p.roomType===t?'selected':''}>${t}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="form-group"><label>Monthly Rent (RM) *</label><input type="number" id="f-rent" placeholder="0" value="${vn('monthlyRent')}"></div>
+      <div class="form-group"><label>Deposit Amount (RM)</label><input type="number" id="f-dep" placeholder="0" value="${vn('initialDeposit')}"></div>
+      <div class="form-group"><label>Deposit (months)</label><input type="number" id="f-depmo" placeholder="e.g. 2" value="${vn('depositMonths')}"></div>
+    </div>
+    <div class="grid-3">
+      <div class="form-group"><label>Agreement Fee (RM)</label><input type="number" id="f-agr" placeholder="0" value="${vn('agreementFee')}"></div>
+      <div class="form-group"><label>No. of Rooms</label><input type="number" id="f-rooms" placeholder="e.g. 3" value="${vn('numRooms')}"></div>
+      <div class="form-group"><label>Other Tenants</label><input type="text" id="f-tenants" placeholder="e.g. 2 working adults" value="${v('otherTenants')}"></div>
+    </div>
+    <div class="grid-3">
+      <div class="form-group"><label>Utility est. (RM/mo)</label><input type="number" id="f-util" placeholder="0" value="${vn('utilityCost')}"></div>
+      <div class="form-group"><label>Water Bill (RM/mo)</label><input type="number" id="f-water" placeholder="0" value="${vn('waterCost')}"></div>
+      <div class="form-group"><label>Availability</label>
+        <select id="f-avail">
+          <option value="available" ${!p||p.availability==='available'?'selected':''}>Available</option>
+          <option value="unavailable" ${p&&p.availability==='unavailable'?'selected':''}>Unavailable</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group"><label>Property Details *</label><textarea id="f-details" placeholder="Address area, house rules, move-in date, unit number (avoid exact address for privacy), special notes..." style="min-height:120px">${v('details')}</textarea></div>
+    <div class="form-group"><label>Near Locations</label>
+      <div class="check-grid">${NEAR.map(n=>`<label class="check-item"><input type="checkbox" class="f-near" value="${n}" ${checked('nearLocations',n)}> ${n}</label>`).join('')}</div>
+    </div>
+    <div class="form-group"><label>Facilities & Amenities</label>
+      <div class="check-grid">${FACILITIES.map(f=>`<label class="check-item"><input type="checkbox" class="f-fac" value="${f}" ${checked('facilities',f)}> ${f}</label>`).join('')}</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:24px">
+    <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:20px">📸 Property Images (360° Panoramic)</h4>
+    <div class="alert alert-info" style="margin-bottom:16px">Upload panoramic photos from your phone and paste the hosted URLs here (e.g. from Google Photos, Imgur, Cloudinary). Users can drag to look around in 360°.</div>
+    <div id="img-inputs">
+      ${(p&&p.images||['','','']).map((im,i)=>`<div class="form-group"><label>Image ${i+1} URL${i===0?' (main thumbnail)':''}</label><input type="text" class="f-img" placeholder="https://..." value="${esc(im)}"></div>`).join('')}
+    </div>
+    <button class="btn btn-outline btn-sm" onclick="addImgField()">+ Add Another Image</button>
+  </div>
+
+  <div class="card" style="margin-bottom:24px">
+    <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:20px">🤝 Broker / Agent Details (Admin Only — Not shown to public)</h4>
+    <div class="grid-2">
+      <div class="form-group"><label>Broker Name</label><input type="text" id="f-bname" placeholder="Broker full name" value="${v('brokerName')}"></div>
+      <div class="form-group"><label>Broker WhatsApp</label><input type="tel" id="f-bwa" placeholder="+601XXXXXXXX" value="${v('brokerWA')}"></div>
+    </div>
+    <div class="grid-2">
+      <div class="form-group"><label>Broker Company</label><input type="text" id="f-bco" placeholder="Agency/Company name" value="${v('brokerCompany')}"></div>
+      <div class="form-group"><label>Broker Notes</label><input type="text" id="f-bnotes" placeholder="Any notes about this broker" value="${v('brokerNotes')}"></div>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:12px">
+    <button class="btn btn-outline" onclick="S.view='dashboard';render()">Cancel</button>
+    <button class="btn btn-gold btn-lg" style="flex:1" onclick="${isEdit?`doEditListing('${p.id}')`:'doAddListing()'}">
+      ${isEdit?'💾 Save Changes':'✅ Add & Publish Listing'}
+    </button>
+  </div>`;
+}
+
+function addImgField() {
+  const c = document.getElementById('img-inputs');
+  const cnt = c.querySelectorAll('.f-img').length + 1;
+  const d = document.createElement('div');
+  d.className = 'form-group';
+  d.innerHTML = `<label>Image ${cnt} URL</label><input type="text" class="f-img" placeholder="https://...">`;
+  c.appendChild(d);
+}
+
+function collectForm() {
+  const name = document.getElementById('f-name').value.trim();
+  const type = document.getElementById('f-type').value;
+  const rent = parseFloat(document.getElementById('f-rent').value)||0;
+  const details = document.getElementById('f-details').value.trim();
+  if (!name||!type||!rent||!details) { document.getElementById('form-err').innerHTML='<div class="alert alert-error">Please fill in: Name, Type, Monthly Rent, and Details</div>'; return null; }
+  return {
+    roomName:name, roomType:type, monthlyRent:rent, details,
+    initialDeposit:parseFloat(document.getElementById('f-dep').value)||0,
+    depositMonths:parseInt(document.getElementById('f-depmo').value)||0,
+    agreementFee:parseFloat(document.getElementById('f-agr').value)||0,
+    numRooms:parseInt(document.getElementById('f-rooms').value)||0,
+    otherTenants:document.getElementById('f-tenants').value.trim(),
+    utilityCost:parseFloat(document.getElementById('f-util').value)||0,
+    waterCost:parseFloat(document.getElementById('f-water').value)||0,
+    availability:document.getElementById('f-avail').value,
+    nearLocations:[...document.querySelectorAll('.f-near:checked')].map(c=>c.value),
+    facilities:[...document.querySelectorAll('.f-fac:checked')].map(c=>c.value),
+    images:[...document.querySelectorAll('.f-img')].map(i=>i.value.trim()).filter(Boolean),
+    brokerName:document.getElementById('f-bname').value.trim(),
+    brokerWA:document.getElementById('f-bwa').value.trim(),
+    brokerCompany:document.getElementById('f-bco').value.trim(),
+    brokerNotes:document.getElementById('f-bnotes').value.trim(),
+  };
+}
+
+function doAddListing() {
+  const data = collectForm(); if (!data) return;
+  const posts = DB.posts();
+  posts.push({...data, id:uid(), status:'approved', createdAt:dateNow()});
+  DB.saveP(posts);
+  S.view = 'live'; render();
+  setTimeout(()=>{ document.querySelector('.sidebar-content').scrollTo(0,0); },50);
+}
+
+function doEditListing(id) {
+  const data = collectForm(); if (!data) return;
+  const posts = DB.posts();
+  const i = posts.findIndex(p=>p.id===id);
+  if(i>=0){ Object.assign(posts[i], data); DB.saveP(posts); }
+  S.view = 'live'; render();
+}
+
+// ─── ADMIN ACTIONS ────────────────────────────────────────────
+function editPost(id) { S.editId = id; S.view = 'edit-listing'; closeModal(); render(); }
+function approvePost(id) { updatePost(id,{status:'approved',availability:'available'}); closeModal(); render(); }
+function deletePost(id) { if(!confirm('Delete this listing permanently?')) return; DB.saveP(DB.posts().filter(p=>p.id!==id)); closeModal(); render(); }
+function setAvail(id,av) { updatePost(id,{availability:av}); closeModal(); render(); }
+function updatePost(id, ch) { const a=DB.posts(); const i=a.findIndex(p=>p.id===id); if(i>=0){Object.assign(a[i],ch);DB.saveP(a);} }
+
+// ─── ADMIN MODAL (full detail incl broker) ────────────────────
+function openAdminModal(id) {
+  const p = DB.posts().find(x=>x.id===id);
+  if (!p) return;
+  const root = document.getElementById('modal-root');
+  root.className = 'open';
+  root.innerHTML = `
+    <div class="modal-wrapper" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box fade-in">
+      <div class="modal-header">
+        <div>
+          <h3>${esc(p.roomName)}</h3>
+          <p style="font-size:13px">ID: <strong>${p.id}</strong> · Status: <span class="badge badge-${p.status}">${p.status}</span></p>
+        </div>
+        <button class="modal-close" onclick="closeModal()">✕</button>
+      </div>
+      ${(p.images||[]).filter(Boolean).length ? `
+        <div style="display:flex;gap:8px;overflow-x:auto;margin-bottom:16px;padding-bottom:4px">
+          ${(p.images||[]).filter(Boolean).map(im=>`<img src="${esc(im)}" style="height:130px;width:auto;min-width:180px;object-fit:cover;border-radius:var(--radius);flex-shrink:0">`).join('')}
+        </div>` : `<div class="img-placeholder" style="margin-bottom:16px"><span>🏠</span><span>No images</span></div>`}
+      <div class="grid-2" style="gap:0">
+        <div>
+          ${infoR('Room Type',p.roomType)}
+          ${infoR('Monthly Rent',money(p.monthlyRent||0)+'/mo')}
+          ${p.initialDeposit?infoR('Deposit',money(p.initialDeposit)):''} 
+          ${p.nearLocations?.length?infoR('Near',(p.nearLocations).join(', ')):''}
+        </div>
+        <div>
+          ${infoR('Availability',p.availability||'available')}
+          ${p.agreementFee?infoR('Agr. Fee',money(p.agreementFee)):''}
+          ${p.numRooms?infoR('Rooms',p.numRooms):''}
+          ${p.utilityCost?infoR('Utility',money(p.utilityCost)+'/mo'):''}
+        </div>
+      </div>
+      ${p.facilities?.length?`<div class="tag-row" style="margin-bottom:12px">${p.facilities.map(f=>`<span class="badge badge-gray">${esc(f)}</span>`).join('')}</div>`:''}
+      ${p.details?`<div style="background:var(--off);padding:14px;border-radius:var(--radius);font-size:14px;color:var(--text2);margin-bottom:16px;line-height:1.7">${esc(p.details)}</div>`:''}
+
+      ${(p.brokerName||p.brokerWA) ? `
+        <div class="divider"></div>
+        <div style="background:var(--amber-bg);border-radius:var(--radius-lg);padding:18px;margin-bottom:16px">
+          <h4 style="color:var(--amber-text);margin-bottom:12px">🤝 Broker Info (Admin Only)</h4>
+          ${infoR('Broker Name',p.brokerName)}
+          ${infoR('Broker WhatsApp',p.brokerWA)}
+          ${infoR('Company',p.brokerCompany)}
+          ${infoR('Notes',p.brokerNotes)}
+          ${p.brokerWA?`<a href="https://wa.me/${(p.brokerWA||'').replace(/\D/g,'')}" target="_blank">
+            <button class="wa-btn" style="margin-top:12px">💬 Contact Broker on WhatsApp</button></a>`:''}
+        </div>` : `
+        <div class="alert alert-info" style="margin-bottom:8px">No broker details saved. <a href="#" onclick="editPost('${p.id}');closeModal()">Add broker info →</a></div>`}
+
+      <div class="action-bar">
+        <button class="btn btn-danger btn-sm" onclick="deletePost('${p.id}')">Delete</button>
+        <button class="btn btn-outline btn-sm" onclick="editPost('${p.id}')">Edit</button>
+        ${p.status!=='approved'?`<button class="btn btn-success btn-sm" onclick="approvePost('${p.id}')">Approve & Publish</button>`:
+          (p.availability||'available')==='available'
+            ?`<button class="btn btn-outline btn-sm" onclick="setAvail('${p.id}','unavailable')">Mark Unavailable</button>`
+            :`<button class="btn btn-success btn-sm" onclick="setAvail('${p.id}','available')">Mark Available</button>`}
+      </div>
+    </div>
+    </div>`;
+}
+
+function closeModal() {
+  const r = document.getElementById('modal-root');
+  r.className = ''; r.innerHTML = '';
+}
+
+function infoR(label, value) {
+  if (!value && value!==0) return '';
+  return `<div class="info-row"><span class="info-label">${label}</span><span class="info-value">${esc(String(value))}</span></div>`;
+}
+
+// ─── INIT ─────────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>

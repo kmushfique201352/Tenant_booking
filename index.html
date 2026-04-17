@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RentEase — Find Your Home in Malaysia</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="modal-root"></div>
+
+<script>
+// ─── CONFIG ───────────────────────────────────────────────────
+const ADMIN_WA = '+60194929980'; // ← Change to your WhatsApp number (country code, no +)
+
+// ─── DB ───────────────────────────────────────────────────────
+const DB = {
+  get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; }},
+  set: (k,v) => localStorage.setItem(k, JSON.stringify(v)),
+  posts: () => DB.get('re_posts') || [],
+};
+
+// ─── HELPERS ──────────────────────────────────────────────────
+const esc = s => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const money = v => 'RM ' + Number(v||0).toLocaleString('en-MY');
+const ROOM_TYPES = ['Master Bedroom','Single Room','Small Room','Whole House','Studio','Suite','Attached Bathroom'];
+const FACILITIES = ['WiFi','Air Cond','Parking','Gym','Pool','Laundry','CCTV','Security Guard','Lift','Balcony','Cooking Allowed','Fridge','Washing Machine','Water Heater','Furnished'];
+
+// ─── STATE ────────────────────────────────────────────────────
+const S = {
+  filters: { location:'', maxPrice:'', type:'', avail:'' },
+  search: '',
+};
+
+// ─── RENDER ───────────────────────────────────────────────────
+function render() {
+  document.getElementById('app').innerHTML = renderPage();
+}
+
+function renderPage() {
+  let posts = DB.posts().filter(p => p.status === 'approved');
+  const f = S.filters;
+  if (f.location) posts = posts.filter(p => {
+    const q = f.location.toLowerCase();
+    return (p.nearLocations||[]).some(l=>l.toLowerCase().includes(q))
+      || (p.roomName||'').toLowerCase().includes(q)
+      || (p.details||'').toLowerCase().includes(q);
+  });
+  if (f.maxPrice) posts = posts.filter(p => (p.monthlyRent||p.initialDeposit||0) <= Number(f.maxPrice));
+  if (f.type) posts = posts.filter(p => p.roomType === f.type);
+  if (f.avail) posts = posts.filter(p => (p.availability||'available') === f.avail);
+
+  return `
+  <nav class="nav">
+    <div class="nav-logo">🏠 Rent<span>Ease</span></div>
+    <div class="nav-links">
+      <span class="muted" style="color:rgba(255,255,255,0.5);font-size:13px">Kuching, Sarawak</span>
+    </div>
+  </nav>
+
+  <div class="hero">
+    <div class="hero-inner">
+      <h1>Find Your Perfect<br><span>Home in Sarawak</span></h1>
+      <p>Browse verified rental properties. View 360° panoramic photos, get full details, and connect instantly via WhatsApp.</p>
+      <div class="hero-search">
+        <input type="text" placeholder="🔍 Search area, location, property name..." value="${esc(f.location)}" oninput="S.filters.location=this.value;render()" style="border-radius:var(--radius);border:none;padding:13px 18px;font-size:15px;flex:1">
+        <button class="btn btn-gold btn-lg" style="flex-shrink:0" onclick="">Search</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="page" style="padding-top:20px">
+    <div class="container">
+
+      <div class="filter-bar">
+        <select style="width:165px" onchange="S.filters.type=this.value;render()">
+          <option value="">All Room Types</option>
+          ${ROOM_TYPES.map(t=>`<option ${f.type===t?'selected':''}>${t}</option>`).join('')}
+        </select>
+        <input type="number" placeholder="Max rent (RM)" style="width:150px" value="${f.maxPrice}" oninput="S.filters.maxPrice=this.value;render()">
+        <select style="width:130px" onchange="S.filters.avail=this.value;render()">
+          <option value="">Any Status</option>
+          <option value="available" ${f.avail==='available'?'selected':''}>Available</option>
+          <option value="unavailable" ${f.avail==='unavailable'?'selected':''}>Unavailable</option>
+        </select>
+        <button class="btn btn-outline btn-sm" onclick="S.filters={location:'',maxPrice:'',type:'',avail:''};render()">Clear Filters</button>
+        <span style="font-size:13px;color:var(--text2);margin-left:auto">${posts.length} listing${posts.length!==1?'s':''}</span>
+      </div>
+
+      ${!posts.length ? `
+        <div class="empty-state">
+          <div class="empty-icon">🏠</div>
+          <h3 style="margin-bottom:8px">No listings found</h3>
+          <p>Try adjusting your filters or check back soon for new properties.</p>
+        </div>` : `
+        <div class="posts-grid fade-in">
+          ${posts.map(p => renderCard(p)).join('')}
+        </div>`}
+
+      <div style="text-align:center;padding:60px 0 20px;border-top:1px solid var(--light);margin-top:40px">
+        <p style="font-size:14px;color:var(--text3)">Powered by RentEase · All listings verified by admin</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderCard(p) {
+  const img = (p.images||[]).find(Boolean);
+  const avail = p.availability || 'available';
+  return `<div class="card card-hover" onclick="openListing('${p.id}')">
+    ${img
+      ? `<img src="${esc(img)}" class="card-img" onerror="this.parentNode.querySelector('.img-placeholder')&&(this.style.display='none')">`
+      : `<div class="img-placeholder"><span>🏠</span><span>No photos</span></div>`}
+    <div style="margin-top:14px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
+        <h4 style="font-size:15px;line-height:1.3">${esc(p.roomName)}</h4>
+        <span class="badge badge-${avail}" style="flex-shrink:0">${avail}</span>
+      </div>
+      <p style="font-size:13px;margin-bottom:4px">${esc(p.roomType)}</p>
+      <p style="font-size:16px;font-weight:700;color:var(--navy);margin-top:6px">
+        ${money(p.monthlyRent||0)}<span style="font-size:12px;font-weight:400;color:var(--text2)">/month</span>
+      </p>
+      <div class="tag-row">
+        ${(p.nearLocations||[]).slice(0,3).map(l=>`<span class="badge badge-info" style="font-size:11px">${esc(l)}</span>`).join('')}
+      </div>
+      <div class="tag-row">
+        ${(p.facilities||[]).slice(0,3).map(fc=>`<span class="badge badge-gray" style="font-size:11px">${esc(fc)}</span>`).join('')}
+        ${(p.facilities||[]).length>3?`<span class="badge badge-gray" style="font-size:11px">+${(p.facilities||[]).length-3} more</span>`:''}
+      </div>
+      <p style="font-size:12px;color:var(--text3);margin-top:8px">ID: ${p.id} · Click to view 360° photos</p>
+    </div>
+  </div>`;
+}
+
+// ─── MODAL ────────────────────────────────────────────────────
+let panoState = { index: 0, dragging: false, startX: 0, offsetX: 0, lastOffset: 0 };
+
+function openListing(id) {
+  const p = DB.posts().find(x => x.id === id);
+  if (!p) return;
+  const imgs = (p.images||[]).filter(Boolean);
+  panoState = { index: 0, dragging: false, startX: 0, offsetX: 0, lastOffset: 0 };
+
+  const root = document.getElementById('modal-root');
+  root.className = 'open';
+  root.innerHTML = `
+    <div class="modal-wrapper" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box fade-in" style="max-width:800px">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin-bottom:2px">${esc(p.roomName)}</h3>
+          <p style="font-size:13px">Property ID: <strong>${p.id}</strong></p>
+        </div>
+        <button class="modal-close" onclick="closeModal()">✕</button>
+      </div>
+
+      ${imgs.length ? `
+        <div class="pano-wrap" id="pano-viewer" onmousedown="panStart(event)" onmousemove="panMove(event)" onmouseup="panEnd()" onmouseleave="panEnd()" ontouchstart="panStart(event)" ontouchmove="panMove(event)" ontouchend="panEnd()">
+          <img id="pano-img" src="${esc(imgs[0])}" style="left:0" draggable="false">
+          <span class="pano-hint">👆 Drag to look around · 360° View</span>
+        </div>
+        ${imgs.length > 1 ? `<div class="pano-thumbs">
+          ${imgs.map((im,i)=>`<img src="${esc(im)}" class="pano-thumb ${i===0?'active':''}" onclick="switchPano(${i})" draggable="false">`).join('')}
+        </div>` : ''}
+      ` : `<div class="img-placeholder" style="margin-bottom:20px;height:220px"><span style="font-size:2rem">🏠</span><span>No photos uploaded yet</span></div>`}
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        <span class="badge badge-${p.availability||'available'}">${p.availability||'available'}</span>
+        <span class="badge badge-info">${esc(p.roomType)}</span>
+        ${(p.facilities||[]).slice(0,5).map(f=>`<span class="badge badge-gray">${esc(f)}</span>`).join('')}
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="grid-2" style="gap:0">
+        <div>
+          ${infoRow('Room Type', p.roomType)}
+          ${p.numRooms ? infoRow('No. of Rooms', p.numRooms) : ''}
+          ${p.otherTenants ? infoRow('Other Tenants', p.otherTenants) : ''}
+          ${(p.nearLocations||[]).length ? infoRow('Near', (p.nearLocations||[]).join(', ')) : ''}
+        </div>
+        <div>
+          ${infoRow('Monthly Rent', money(p.monthlyRent||0))}
+          ${p.initialDeposit ? infoRow('Deposit', money(p.initialDeposit) + (p.depositMonths ? ` (${p.depositMonths} mo)` : '')) : ''}
+          ${p.agreementFee ? infoRow('Agreement Fee', money(p.agreementFee)) : ''}
+          ${p.utilityCost ? infoRow('Utility est.', money(p.utilityCost)+'/mo') : ''}
+        </div>
+      </div>
+
+      ${p.details ? `
+        <div style="margin-top:16px">
+          <label style="font-size:13px;font-weight:500;color:var(--text2)">Property Details</label>
+          <div style="background:var(--off);padding:14px;border-radius:var(--radius);font-size:14px;color:var(--text2);line-height:1.7;margin-top:6px">${esc(p.details)}</div>
+        </div>` : ''}
+
+      <div class="divider"></div>
+
+      <div style="background:var(--blue-bg);border-radius:var(--radius-lg);padding:20px">
+        <h4 style="margin-bottom:4px;color:var(--blue-text)">Interested in this property?</h4>
+        <p style="font-size:13px;margin-bottom:12px">Contact us directly via WhatsApp — no signup needed!</p>
+        <button class="visit-btn" onclick="bookVisit('${p.id}','${esc(p.roomName)}')">
+          📅 Book a Visit — Property #${p.id}
+        </button>
+        <button class="wa-btn" onclick="chatWA('${p.id}','${esc(p.roomName)}')">
+          💬 Chat on WhatsApp — Property #${p.id}
+        </button>
+      </div>
+    </div>
+    </div>`;
+
+  initPano(imgs);
+}
+
+function closeModal() {
+  const r = document.getElementById('modal-root');
+  r.className = ''; r.innerHTML = '';
+  panoState.dragging = false;
+}
+
+function infoRow(label, value) {
+  if (!value && value !== 0) return '';
+  return `<div class="info-row"><span class="info-label">${label}</span><span class="info-value">${esc(String(value))}</span></div>`;
+}
+
+// ─── 360 PANORAMA ─────────────────────────────────────────────
+let panoImgs = [];
+
+function initPano(imgs) {
+  panoImgs = imgs;
+  panoState.lastOffset = 0;
+  panoState.offsetX = 0;
+}
+
+function switchPano(i) {
+  panoState.index = i;
+  panoState.offsetX = 0; panoState.lastOffset = 0;
+  const img = document.getElementById('pano-img');
+  if (img) { img.src = panoImgs[i]; img.style.left = '0px'; }
+  document.querySelectorAll('.pano-thumb').forEach((t,ti) => t.classList.toggle('active', ti===i));
+}
+
+function panStart(e) {
+  panoState.dragging = true;
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  panoState.startX = clientX - panoState.lastOffset;
+  e.preventDefault();
+}
+
+function panMove(e) {
+  if (!panoState.dragging) return;
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  const newOffset = clientX - panoState.startX;
+  const img = document.getElementById('pano-img');
+  if (!img) return;
+  const wrap = img.parentElement;
+  const maxOffset = -(img.naturalWidth > 0 ? img.offsetWidth - wrap.offsetWidth : wrap.offsetWidth);
+  const clamped = Math.max(maxOffset, Math.min(0, newOffset));
+  img.style.left = clamped + 'px';
+  panoState.offsetX = clamped;
+  e.preventDefault();
+}
+
+function panEnd() {
+  if (!panoState.dragging) return;
+  panoState.dragging = false;
+  panoState.lastOffset = panoState.offsetX;
+}
+
+// ─── WHATSAPP ─────────────────────────────────────────────────
+function bookVisit(id, name) {
+  const msg = encodeURIComponent(`Booking for a visit\nProperty ID: ${id}\nProperty: ${name}`);
+  window.open(`https://wa.me/${ADMIN_WA}?text=${msg}`, '_blank');
+}
+
+function chatWA(id, name) {
+  const msg = encodeURIComponent(`Hi, I'm interested in Property ID: ${id} (${name}). Can you share more details?`);
+  window.open(`https://wa.me/${ADMIN_WA}?text=${msg}`, '_blank');
+}
+
+// ─── INIT ─────────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
